@@ -486,6 +486,74 @@ function DreamStep({ complete }) {
   );
 }
 
+// A chat box under a briefing, so I can ask more about anything in it
+function FollowUpChat({ topicLabel, briefing, placeholder }) {
+  const [chat, setChat] = useState([]); // { from: "me" | "ai", text }
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const send = async () => {
+    const mine = message.trim();
+    if (!mine) return;
+    const updated = [...chat, { from: "me", text: mine }];
+    setChat(updated);
+    setMessage("");
+    setBusy(true);
+    const history = updated
+      .map((m) => `${m.from === "me" ? "Me" : "You"}: ${m.text}`)
+      .join("\n\n");
+    try {
+      const out = await askClaude(
+        `Today is ${todayLong()}. Earlier you gave me this ${topicLabel}:\n\n${briefing}\n\nOur conversation about it so far:\n${history}\n\nAnswer my latest message. Search the web for the latest details if it helps. Be friendly and clear, include full dates with the day of the week, and for anything local remember I live in March, Cambridgeshire and don't drive.`,
+        true
+      );
+      setChat([...updated, { from: "ai", text: out || "That didn't come through — please try again." }]);
+    } catch {
+      setChat([...updated, { from: "ai", text: "That didn't come through — please try again." }]);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <>
+      <div style={{ fontFamily: fontBody, fontWeight: 700, color: C.berry, fontSize: 16, marginTop: 6 }}>
+        💬 Want to know more?
+      </div>
+
+      {chat.map((m, i) =>
+        m.from === "me" ? (
+          <div
+            key={i}
+            style={{
+              alignSelf: "flex-end",
+              maxWidth: "85%",
+              background: `linear-gradient(135deg, ${C.pink}, ${C.deepPink})`,
+              color: "#fff",
+              borderRadius: "18px 18px 4px 18px",
+              padding: "10px 14px",
+              fontSize: 15,
+              lineHeight: 1.5,
+              textAlign: "left",
+              whiteSpace: "pre-wrap",
+            }}
+          >
+            {m.text}
+          </div>
+        ) : (
+          <AiText key={i}>{m.text}</AiText>
+        )
+      )}
+
+      {busy && <Loading label="Finding out more for you…" />}
+
+      <TextArea rows={2} value={message} onChange={setMessage} placeholder={placeholder} />
+      <PinkButton ghost onClick={send} disabled={!message.trim() || busy}>
+        {busy ? "Looking…" : "Ask 💌"}
+      </PinkButton>
+    </>
+  );
+}
+
 function EventsStep({ complete }) {
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
@@ -509,6 +577,11 @@ function EventsStep({ complete }) {
       {reply && (
         <>
           <AiText>{reply}</AiText>
+          <FollowUpChat
+            topicLabel="list of local events"
+            briefing={reply}
+            placeholder="Ask about an event — times, prices, how to get there…"
+          />
           <PinkButton onClick={complete}>Done with events 🎀</PinkButton>
         </>
       )}
@@ -519,9 +592,6 @@ function EventsStep({ complete }) {
 function NewsStep({ complete }) {
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
-  const [topic, setTopic] = useState("");
-  const [detail, setDetail] = useState("");
-  const [busy2, setBusy2] = useState(false);
   const fetchNews = async () => {
     setBusy(true);
     try {
@@ -535,20 +605,6 @@ function NewsStep({ complete }) {
     }
     setBusy(false);
   };
-  const moreDetail = async () => {
-    setBusy2(true);
-    setDetail("");
-    try {
-      const out = await askClaude(
-        `Earlier morning briefing:\n${reply}\n\nPlease give me more detail on: ${topic}. Search for the latest if needed.`,
-        true
-      );
-      setDetail(out || "Couldn't fetch more detail — try again.");
-    } catch {
-      setDetail("Couldn't fetch more detail — try again.");
-    }
-    setBusy2(false);
-  };
   return (
     <>
       {!reply && <PinkButton onClick={fetchNews} disabled={busy}>{busy ? "Gathering…" : "Get my news briefing 📰"}</PinkButton>}
@@ -556,10 +612,11 @@ function NewsStep({ complete }) {
       {reply && (
         <>
           <AiText>{reply}</AiText>
-          <TextArea rows={1} value={topic} onChange={setTopic} placeholder="Want more detail on any story? Type it here…" />
-          <PinkButton ghost onClick={moreDetail} disabled={!topic.trim() || busy2}>{busy2 ? "Fetching…" : "Tell me more"}</PinkButton>
-          {busy2 && <Loading label="Digging deeper…" />}
-          {detail && <AiText>{detail}</AiText>}
+          <FollowUpChat
+            topicLabel="morning news briefing"
+            briefing={reply}
+            placeholder="Ask about any story — e.g. is the A47 open again?"
+          />
           <PinkButton onClick={complete}>Done with the news 💕</PinkButton>
         </>
       )}
@@ -568,11 +625,22 @@ function NewsStep({ complete }) {
 }
 
 function PrayerStep({ complete }) {
-  const [stage, setStage] = useState("gratitude"); // gratitude → wishes → loading → prayer
+  const [stage, setStage] = useState("gratitude"); // gratitude → wishes → people → loading → prayer
   const [gratitude, setGratitude] = useState("");
   const [wishes, setWishes] = useState("");
+  const [people, setPeople] = useState("");
   const [prayer, setPrayer] = useState("");
-  const generate = async (g, w) => {
+
+  // Pre-fill with whoever I prayed for last time, so I can just tweak it
+  useEffect(() => {
+    storageGet("prayerPeople").then((saved) => {
+      if (saved) setPeople(saved);
+    });
+  }, []);
+
+  const generate = async (g, w, p) => {
+    const who = (p || "").trim();
+    if (who) storageSet("prayerPeople", who);
     setStage("loading");
     try {
       const out = await askClaude(
@@ -581,7 +649,11 @@ function PrayerStep({ complete }) {
 - Addressed to my Father in Heaven.
 - Weave in my gratitude this morning: ${g.trim() || "(I chose to go straight to prayer — offer gentle gratitude for this new day on my behalf)"}
 - Weave in my wishes: ${w.trim() || "(none given — a gentle wish for a blessed day)"}
-- Include loving blessings for my son, my daughter, my dad, my brother, and my mother in heaven.
+- ${
+          who
+            ? `Include a loving blessing for each of these people I want to pray for today, exactly as I've described them: ${who}`
+            : "I haven't named anyone else today, so focus the prayer on me."
+        }
 - Include a blessing for myself.
 - Warm, full of love and light.
 - End with exactly this line: "Amen and so it be, and so it is."
@@ -593,26 +665,44 @@ Return only the prayer itself.`
     }
     setStage("prayer");
   };
+
+  const question = (text) => (
+    <p style={{ fontFamily: fontBody, color: C.ink, fontSize: 15.5, margin: 0, fontWeight: 600 }}>{text}</p>
+  );
+
   if (stage === "gratitude")
     return (
       <>
-        <p style={{ fontFamily: fontBody, color: C.ink, fontSize: 15.5, margin: 0, fontWeight: 600 }}>
-          What are you grateful for this morning?
-        </p>
+        {question("What are you grateful for this morning?")}
         <TextArea rows={2} value={gratitude} onChange={setGratitude} placeholder="I'm grateful for…" />
         <PinkButton onClick={() => setStage("wishes")} disabled={!gratitude.trim()}>Next 💗</PinkButton>
-        <PinkButton ghost onClick={() => generate(gratitude, wishes)}>Skip straight to prayer 🙏</PinkButton>
+        <PinkButton ghost onClick={() => generate(gratitude, wishes, people)}>Skip straight to prayer 🙏</PinkButton>
       </>
     );
   if (stage === "wishes")
     return (
       <>
-        <p style={{ fontFamily: fontBody, color: C.ink, fontSize: 15.5, margin: 0, fontWeight: 600 }}>
-          And what are your wishes today?
-        </p>
+        {question("And what are your wishes today?")}
         <TextArea rows={2} value={wishes} onChange={setWishes} placeholder="My wishes are…" />
-        <PinkButton onClick={() => generate(gratitude, wishes)} disabled={!wishes.trim()}>Create my prayer 🙏</PinkButton>
-        <PinkButton ghost onClick={() => generate(gratitude, "")}>Skip straight to prayer 🙏</PinkButton>
+        <PinkButton onClick={() => setStage("people")} disabled={!wishes.trim()}>Next 💗</PinkButton>
+        <PinkButton ghost onClick={() => generate(gratitude, "", people)}>Skip straight to prayer 🙏</PinkButton>
+      </>
+    );
+  if (stage === "people")
+    return (
+      <>
+        {question("Who would you like to pray for today?")}
+        <TextArea
+          rows={3}
+          value={people}
+          onChange={setPeople}
+          placeholder="Names, and anything you'd like for them…"
+        />
+        <p style={{ fontFamily: fontBody, color: C.sub, fontSize: 13, margin: 0 }}>
+          I'll remember this list for tomorrow, so you can just change it when you need to.
+        </p>
+        <PinkButton onClick={() => generate(gratitude, wishes, people)}>Create my prayer 🙏</PinkButton>
+        <PinkButton ghost onClick={() => generate(gratitude, wishes, "")}>Just pray for me today</PinkButton>
       </>
     );
   if (stage === "loading") return <Loading label="Writing your prayer with love…" />;
