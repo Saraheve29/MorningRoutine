@@ -48,8 +48,15 @@ async function askClaude(prompt, useSearch = false) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ prompt, useSearch }),
   });
-  const data = await res.json();
-  return (data.text || "").trim();
+  const raw = await res.text();
+  try {
+    const data = JSON.parse(raw);
+    return (data.text || "").trim();
+  } catch {
+    if (res.status === 504 || /timeout/i.test(raw))
+      return "⚠️ That search took too long and timed out — please try again.";
+    return `⚠️ Something went wrong (error ${res.status}) — please try again.`;
+  }
 }
 
 async function storageGet(key) {
@@ -559,9 +566,10 @@ function EventsStep({ complete }) {
   const [busy, setBusy] = useState(false);
   const fetchEvents = async () => {
     setBusy(true);
+    setReply("");
     try {
       const out = await askClaude(
-        `Today is ${todayLong()}. Search for upcoming events in March, Cambridgeshire, UK and the immediately surrounding Fenland area ONLY — I don't drive, so nothing far away. Check sources such as the March Town Council events calendar (marchtowncouncil.gov.uk), the Cambridgeshire community directory, hayfenland.co.uk/activities, skylark-events.co.uk, sheprethwildlifepark.co.uk/whats-on, and local March community pages/Facebook groups where you can. List each event with its FULL date including the day of the week (never just "today" or "tomorrow"), the venue, and note anything family-friendly. Friendly readable list, most imminent first.`,
+        `Today is ${todayLong()}. Find upcoming events in the next few weeks in March, Cambridgeshire, UK, and places very close by that are easy to reach without a car (Wisbech, Chatteris, Whittlesey, Doddington). Good places to look include the March Town Council events calendar (marchtowncouncil.gov.uk), hayfenland.co.uk, skylark-events.co.uk and local listings sites. Keep searching focused and quick. List each event with its FULL date including the day of the week (never just "today" or "tomorrow"), the time if known, the venue, and note anything family-friendly. Friendly readable list, soonest first. If you only find a few, that's fine — just share what you found.`,
         true
       );
       setReply(out || "I couldn't fetch events right now — please try again.");
@@ -577,6 +585,9 @@ function EventsStep({ complete }) {
       {reply && (
         <>
           <AiText>{reply}</AiText>
+          {reply.startsWith("⚠️") || reply.startsWith("I couldn't") ? (
+            <PinkButton ghost onClick={fetchEvents} disabled={busy}>{busy ? "Searching…" : "Try again 🔄"}</PinkButton>
+          ) : null}
           <FollowUpChat
             topicLabel="list of local events"
             briefing={reply}
